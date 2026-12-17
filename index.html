@@ -30,8 +30,14 @@ li input{width:22px;height:22px;min-height:0;accent-color:var(--acc);flex:none}
 li.done span{text-decoration:line-through;color:var(--mute)}
 li button{border:0;background:none;color:var(--mark);min-width:44px}
 textarea{width:100%;min-height:200px;resize:vertical}
-.tools{display:flex;gap:8px;margin-top:24px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
 .tools>*{flex:1;font-size:15px;text-align:center}
+#week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}
+#week button{padding:6px 0;min-width:0;font-size:13px;line-height:1.25}
+#week b{display:block;font-size:18px}
+#week .has{border-bottom:3px solid var(--mark)}
+#week [aria-current]{background:var(--acc);border-color:var(--acc);color:var(--on)}
+h2 small{float:right;font:14px system-ui,sans-serif;color:var(--mute)}
 </style>
 </head>
 <body>
@@ -39,12 +45,13 @@ textarea{width:100%;min-height:200px;resize:vertical}
 <h1 id="title"></h1>
 <p id="count"></p>
 <nav><button id="prev" aria-label="Предыдущий день">‹</button><input type="date" id="date" aria-label="Дата"><button id="next" aria-label="Следующий день">›</button></nav>
+<div id="week"></div>
 <h2>Дела</h2>
 <form id="add"><input type="text" id="text" placeholder="Что нужно сделать?" enterkeyhint="done"><button class="main">Добавить</button></form>
 <ul id="list"></ul>
-<h2>Заметки</h2>
+<h2>Заметки <small id="status" role="status"></small></h2>
 <textarea id="note" aria-label="Заметки" placeholder="Мысли, встречи, идеи на этот день"></textarea>
-<div class="tools"><button id="save">Сохранить копию</button><button id="load">Восстановить</button><input type="file" id="file" accept=".json" hidden></div>
+<div class="tools"><button id="save">Сохранить копию</button><button id="one">Только этот день</button><button id="load">Восстановить</button><input type="file" id="file" accept=".md,.txt,.json" hidden></div>
 </main>
 <script>
 const $=id=>document.getElementById(id),KEY='diary-v1';
@@ -53,13 +60,22 @@ let data={};
 try{data=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
 let day=iso(new Date());
 const get=()=>data[day]||{tasks:[],note:''};
-function put(v){data[day]=v;try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){$('count').textContent='Не удалось сохранить: память недоступна'}}
+function put(v){data[day]=v;try{localStorage.setItem(KEY,JSON.stringify(data));$('status').textContent='Сохранено'}catch(e){$('status').textContent='Не сохранено: память недоступна'}}
+let timer,pending;
+function flush(){clearTimeout(timer);if(pending){const p=pending;pending=null;p()}}
 function render(){
   const v=get();
   $('date').value=day;
   $('title').textContent=new Date(day+'T12:00').toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'});
   $('count').textContent=v.tasks.length?`Сделано ${v.tasks.filter(t=>t.done).length} из ${v.tasks.length}`:'Пока нет дел. Добавьте первое.';
   $('note').value=v.note;
+  const mon=new Date(day+'T12:00');mon.setDate(mon.getDate()-(mon.getDay()+6)%7);
+  $('week').replaceChildren(...Array.from({length:7},(_,i)=>{
+    const d=new Date(mon);d.setDate(d.getDate()+i);const k=iso(d),b=document.createElement('button'),n=document.createElement('b'),x=data[k];
+    n.textContent=d.getDate();b.append(d.toLocaleDateString('ru-RU',{weekday:'short'}),n);
+    if(x&&(x.tasks.length||x.note))b.className='has';
+    if(k===day)b.setAttribute('aria-current','date');
+    b.onclick=()=>go(k);return b}));
   $('list').replaceChildren(...v.tasks.map((t,i)=>{
     const li=document.createElement('li'),l=document.createElement('label'),c=document.createElement('input'),s=document.createElement('span'),x=document.createElement('button');
     li.className=t.done?'done':'';c.type='checkbox';c.checked=t.done;s.textContent=t.text;x.textContent='✕';x.ariaLabel='Удалить';
@@ -67,22 +83,45 @@ function render(){
     x.onclick=()=>{v.tasks.splice(i,1);put(v);render()};
     l.append(c,s);li.append(l,x);return li}));
 }
-const shift=n=>{const d=new Date(day+'T12:00');d.setDate(d.getDate()+n);day=iso(d);render()};
+function go(k){flush();day=k;$('status').textContent='';render()}
+const shift=n=>{const d=new Date(day+'T12:00');d.setDate(d.getDate()+n);go(iso(d))};
 $('prev').onclick=()=>shift(-1);
 $('next').onclick=()=>shift(1);
-$('date').onchange=e=>{if(e.target.value){day=e.target.value;render()}};
+$('date').onchange=e=>{if(e.target.value)go(e.target.value)};
 $('add').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;const v=get();v.tasks.push({text:t,done:false});put(v);$('text').value='';render()};
-$('note').oninput=e=>{const v=get();v.note=e.target.value;put(v)};
-$('save').onclick=async()=>{
-  const f=new File([JSON.stringify(data)],'diary-'+iso(new Date())+'.json',{type:'application/json'});
+$('note').oninput=e=>{
+  const k=day,text=e.target.value;clearTimeout(timer);$('status').textContent='Сохраняю…';
+  pending=()=>{const v=data[k]||{tasks:[],note:''};v.note=text;const cur=day;day=k;put(v);day=cur};
+  timer=setTimeout(flush,500)};
+addEventListener('pagehide',flush);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
+const toMd=keys=>keys.map(k=>{const v=data[k];return `# ${k}\n\n## Дела\n${v.tasks.map(t=>`- [${t.done?'x':' '}] ${t.text}`).join('\n')}\n\n## Заметки\n${v.note?v.note.split('\n').map(l=>'> '+l).join('\n'):''}\n`}).join('\n---\n\n');
+function fromMd(text){
+  const out={};let v;
+  for(const line of text.replace(/\r/g,'').split('\n')){
+    let m;
+    if(m=line.match(/^# (\d{4}-\d{2}-\d{2})\s*$/))v=out[m[1]]={tasks:[],note:[]};
+    else if(v&&(m=line.match(/^- \[([ xX])\] (.+)$/)))v.tasks.push({text:m[2],done:m[1]!==' '});
+    else if(v&&(m=line.match(/^> ?(.*)$/)))v.note.push(m[1]);
+  }
+  for(const k in out)out[k].note=out[k].note.join('\n');
+  return out}
+async function exportMd(keys,name){
+  flush();keys=keys.filter(k=>data[k]&&(data[k].tasks.length||data[k].note)).sort();
+  if(!keys.length){$('status').textContent='Нечего сохранять';alert('Пока нечего сохранять.');return}
+  const f=new File([toMd(keys)],name+'.md',{type:'text/plain'});
   if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){}return}
-  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()};
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+$('save').onclick=()=>exportMd(Object.keys(data),'planner-'+iso(new Date()));
+$('one').onclick=()=>exportMd([day],'planner-'+day);
 $('load').onclick=()=>$('file').click();
 $('file').onchange=async e=>{
-  try{const d=JSON.parse(await e.target.files[0].text());
-    if(!Object.values(d).every(v=>Array.isArray(v.tasks)))throw 0;
-    Object.assign(data,d);put(get());render()}
-  catch(x){$('count').textContent='Это не копия ежедневника. Выберите файл diary-….json'}
+  const file=e.target.files[0];if(!file)return;
+  try{
+    flush();const text=await file.text(),d=text.trim().startsWith('{')?JSON.parse(text):fromMd(text),keys=Object.keys(d);
+    if(!keys.length||!keys.every(k=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&Array.isArray(d[k].tasks)&&typeof d[k].note==='string'))throw 0;
+    if(confirm(`Восстановить дней: ${keys.length}? Записи за эти даты будут заменены.`)){Object.assign(data,d);put(get());render()}
+  }catch(x){alert('Не получилось прочитать файл. Выберите копию из ежедневника (.md или .json).')}
   e.target.value=''};
 render();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
