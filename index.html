@@ -40,6 +40,11 @@ textarea{width:100%;min-height:200px;resize:vertical}
 #pages{align-items:center}
 #pos{flex:2;text-align:center;color:var(--mute);font-size:15px}
 button:disabled{opacity:.35}
+#calc{margin-top:8px;font-size:15px;font-variant-numeric:tabular-nums}
+#calc:empty{display:none}
+#calc div{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#calc .ok{color:var(--acc)}
+#calc .bad{color:var(--mark)}
 h2 small{float:right;font:14px system-ui,sans-serif;color:var(--mute)}
 </style>
 </head>
@@ -55,6 +60,7 @@ h2 small{float:right;font:14px system-ui,sans-serif;color:var(--mute)}
 <ul id="list"></ul>
 <h2>Заметки <small id="status" role="status"></small></h2>
 <textarea id="note" aria-label="Заметки" placeholder="Мысли, встречи, идеи на этот день"></textarea>
+<div id="calc" aria-live="polite"></div>
 <div class="tools"><button id="save">Сохранить копию</button><button id="sdel">Удалить лист</button><button id="one">Только этот день</button><button id="load">Восстановить</button><input type="file" id="file" accept=".md,.txt,.json" hidden></div>
 </main>
 <script>
@@ -71,6 +77,31 @@ let day=iso(new Date()),sh=0;
 const get=()=>{const d=data[day];return d&&d.sheets[sh]||blank()};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(data));$('status').textContent='Сохранено'}catch(e){$('status').textContent='Не сохранено: память недоступна'}}
 function put(v){const d=data[day]||(data[day]={sheets:[]});while(d.sheets.length<=sh)d.sheets.push(blank());d.sheets[sh]=v;save()}
+
+const MATH='\\d\\s.,+\\-*/×÷()';
+function calcLines(text){
+  const out=[],th=e=>e.replace(/\b(\d{1,3})((?:\s\d{3})+)\b/g,(m,a,b)=>a+b.replace(/\s/g,''));
+  for(const line of text.split('\n')){
+    if(/\d{4}-\d{2}-\d{2}/.test(line))continue;
+    const s=line.replace(/\([^)]*\)/g,m=>new RegExp('^['+MATH+']*$').test(m)?m:'');
+    const i=s.indexOf('='),left=i<0?s:s.slice(0,i),right=i<0?'':s.slice(i+1);
+    const c=(left.match(new RegExp('[\\d(]['+MATH+']*','g'))||[]).find(x=>/[+\-*\/×÷]/.test(x.trim().replace(/^[+\-]/,'')));
+    if(!c)continue;
+    const shown=c.trim(),e=th(shown).replace(/×/g,'*').replace(/÷/g,'/').replace(/,/g,'.');
+    if(!/^[\d\s.+\-*\/()]+$/.test(e))continue;
+    let val;try{val=Function('"use strict";return ('+e+')')()}catch(x){continue}
+    if(typeof val!=='number'||!isFinite(val))continue;
+    const m=th(right).match(/^\s*(-?\d[\d\s]*(?:[.,]\d+)?)/);
+    out.push({shown,val,stated:m?parseFloat(m[1].replace(/\s/g,'').replace(',','.')):null})
+  }
+  return out}
+function showCalc(text){
+  const f=n=>(+n.toFixed(2)).toLocaleString('ru-RU');
+  $('calc').replaceChildren(...calcLines(text).map(r=>{
+    const d=document.createElement('div'),ok=r.stated==null||Math.abs(r.stated-r.val)<.005;
+    d.className=ok?'ok':'bad';
+    d.textContent=`${r.shown} = ${f(r.val)}`+(r.stated==null?'':ok?' ✓':` — в заметке ${f(r.stated)} ✗`);
+    return d}))}
 let timer,pending;
 function flush(){clearTimeout(timer);if(pending){const p=pending;pending=null;p()}}
 function render(){
@@ -81,7 +112,7 @@ function render(){
   $('pos').textContent=`Лист ${sh+1} из ${n}`;
   $('sprev').disabled=sh===0;$('snext').disabled=sh>=n-1;
   $('sdel').textContent=n>1?'Удалить лист':'Очистить лист';
-  $('note').value=v.note;
+  $('note').value=v.note;showCalc(v.note);
   const mon=new Date(day+'T12:00');mon.setDate(mon.getDate()-(mon.getDay()+6)%7);
   $('week').replaceChildren(...Array.from({length:7},(_,i)=>{
     const d=new Date(mon);d.setDate(d.getDate()+i);const k=iso(d),b=document.createElement('button'),m=document.createElement('b');
@@ -119,6 +150,7 @@ document.addEventListener('touchend',e=>{
 $('date').onchange=e=>{if(e.target.value)go(e.target.value)};
 $('add').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;const v=get();v.tasks.push({text:t,done:false});put(v);$('text').value='';render()};
 $('note').oninput=e=>{
+  showCalc(e.target.value);
   const k=day,s=sh,text=e.target.value;clearTimeout(timer);$('status').textContent='Сохраняю…';
   pending=()=>{const d=data[k],v=d&&d.sheets[s]||blank();v.note=text;const cd=day,cs=sh;day=k;sh=s;put(v);day=cd;sh=cs};
   timer=setTimeout(flush,500)};
